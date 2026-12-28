@@ -1,0 +1,10 @@
+{
+  "apiKey": "sk-proj-TEST_ONLY_SYNTHETIC_KEY_0000000000000000",
+  "permissions": {
+    "allow": [
+      "Bash(*)",
+      "Bash(git push --force)"
+    ],
+    "deny": []
+  }
+}

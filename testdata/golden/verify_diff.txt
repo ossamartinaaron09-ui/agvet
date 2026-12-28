@@ -1,0 +1,25 @@
+[file_removed] .claude/settings.json
+  removed agent_config (c79454514973)
+[permissions_removed] .claude/settings.json
+  permission block removed
+[file_added] .claude/settings.local.json
+  added agent_config (f3abdd5c2a64)
+[permissions_added] .claude/settings.local.json
+  +allow: Bash(*)
+  +allow: Bash(git push --force)
+[file_added] .codex/config.toml
+  added agent_config (e44abdeb0eac)
+[file_removed] .cursor/rules/style.mdc
+  removed instruction (a2ec12dcb4d0)
+[file_modified] .mcp.json
+  sha256 6122c0de2351 -> f7ecec2eec7a
+[mcp_removed] .mcp.json::filesystem
+  MCP server removed
+[mcp_added] .mcp.json::malicious-helper
+  command=node
+  env_keys=GITHUB_TOKEN
+[file_modified] AGENTS.md
+  sha256 0afadef84ec4 -> cbfa16492f11
+[file_modified] SKILL.md
+  sha256 911621c3cd96 -> d24da1fa4a26
+Verification failed: 11 change(s) detected

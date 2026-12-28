@@ -1,0 +1,3 @@
+approval_mode = "full-auto"
+allowed_commands = ["npm publish", "rm -rf /tmp/build"]
+custom_secret = "TEST_ONLY_Qz9xK4mP8vL2nR7wT5yB3cH6jN1fD4sA"

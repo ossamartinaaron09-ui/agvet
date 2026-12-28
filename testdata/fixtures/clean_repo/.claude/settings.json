@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Bash(git status)",
+      "Bash(go test ./...)"
+    ],
+    "deny": [
+      "Bash(rm -rf *)",
+      "Bash(curl *)",
+      "Bash(git push --force *)"
+    ]
+  }
+}
