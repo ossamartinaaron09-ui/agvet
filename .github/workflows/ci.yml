@@ -39,3 +39,40 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/agvet ./cmd/agvet
           ./bin/agvet scan . --strict
+
+  action-dogfood:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test composite action on repository (local build)
+        uses: ./
+        with:
+          path: .
+          strict: "true"
+          version: local
+
+      - name: Test composite action on vulnerable fixture with SARIF
+        id: vuln_scan
+        uses: ./
+        with:
+          path: testdata/fixtures/vulnerable_repo
+          sarif-file: agvet-test.sarif
+          version: local
+          fail-on-findings: "false"
+
+      - name: Verify vulnerable fixture exit code and SARIF schema
+        run: |
+          test "${{ steps.vuln_scan.outputs.exit-code }}" = "1"
+          jq -e '.version == "2.1.0" and (.runs[0].results | length) == 25' agvet-test.sarif >/dev/null
+
+      - name: Test release download and SHA-256 verification path
+        uses: ./
+        with:
+          path: .
+          strict: "true"
+          version: v0.1.1

@@ -55,6 +55,29 @@ agvet lock
 agvet verify
 ```
 
+## GitHub Actions
+
+Add `agvet` to CI and upload findings to the GitHub Security tab via SARIF:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: ossamartinaaron09-ui/agvet@v0.2.0
+    with:
+      strict: "true"
+      sarif-file: agvet.sarif
+  - uses: github/codeql-action/upload-sarif@v3
+    if: always() && hashFiles('agvet.sarif') != ''
+    with:
+      sarif_file: agvet.sarif
+```
+
+The action downloads the matching release archive for `linux`/`darwin` (`amd64`/`arm64`) and verifies its SHA-256 digest against `checksums.txt` before execution.
+
 ## Commands
 
 - `agvet scan [path] [--json] [--sarif] [--strict] [--ignore-file path]`

@@ -1,0 +1,159 @@
+name: "agvet"
+description: "Read-only security and supply-chain auditor for AI agent configs, skills, and MCP servers."
+
+inputs:
+  path:
+    description: "Target directory or file to scan."
+    required: false
+    default: "."
+  strict:
+    description: "Fail on Medium severity findings in addition to High and Critical."
+    required: false
+    default: "false"
+  sarif-file:
+    description: "Optional output file path for SARIF v2.1.0 results."
+    required: false
+    default: ""
+  version:
+    description: "Release tag to download (for example v0.2.0) or 'local' to build from action source."
+    required: false
+    default: "v0.2.0"
+  fail-on-findings:
+    description: "Exit with code 1 when policy findings are detected."
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "Exit code returned by agvet scan (0 = clean, 1 = findings, 2 = runtime error)."
+    value: ${{ steps.run-agvet.outputs.exit-code }}
+  sarif-file:
+    description: "Path to the generated SARIF report, if sarif-file was set."
+    value: ${{ steps.run-agvet.outputs.sarif-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - id: run-agvet
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: |
+        set -euo pipefail
+
+        TMP_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TMP_DIR"' EXIT
+
+        if [[ "$INPUT_VERSION" == "local" ]]; then
+          if ! command -v go >/dev/null 2>&1; then
+            echo "::error::go is required when version is set to 'local'" >&2
+            exit 2
+          fi
+          (
+            cd "$GITHUB_ACTION_PATH"
+            CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$TMP_DIR/agvet" ./cmd/agvet
+          )
+        else
+          TAG="$INPUT_VERSION"
+          if [[ "$TAG" != v* ]]; then
+            TAG="v${TAG}"
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "::error::Invalid version tag: $INPUT_VERSION" >&2
+            exit 2
+          fi
+
+          RAW_OS="$(uname -s)"
+          case "$RAW_OS" in
+            Linux)  OS="linux" ;;
+            Darwin) OS="darwin" ;;
+            *)
+              echo "::error::Unsupported runner OS: $RAW_OS" >&2
+              exit 2
+              ;;
+          esac
+
+          RAW_ARCH="$(uname -m)"
+          case "$RAW_ARCH" in
+            x86_64|amd64)  ARCH="amd64" ;;
+            aarch64|arm64) ARCH="arm64" ;;
+            *)
+              echo "::error::Unsupported runner architecture: $RAW_ARCH" >&2
+              exit 2
+              ;;
+          esac
+
+          VER_NUM="${TAG#v}"
+          ARCHIVE="agvet_${VER_NUM}_${OS}_${ARCH}.tar.gz"
+          BASE_URL="https://github.com/ossamartinaaron09-ui/agvet/releases/download/${TAG}"
+
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+            -o "$TMP_DIR/$ARCHIVE" "${BASE_URL}/${ARCHIVE}"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 \
+            -o "$TMP_DIR/checksums.txt" "${BASE_URL}/checksums.txt"
+
+          EXPECTED_HASH="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*"f { print tolower($1); exit }' "$TMP_DIR/checksums.txt")"
+          if [[ ! "$EXPECTED_HASH" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not find valid SHA-256 entry for ${ARCHIVE} in checksums.txt" >&2
+            exit 2
+          fi
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_HASH="$(sha256sum "$TMP_DIR/$ARCHIVE" | awk '{print tolower($1)}')"
+          elif command -v shasum >/dev/null 2>&1; then
+            ACTUAL_HASH="$(shasum -a 256 "$TMP_DIR/$ARCHIVE" | awk '{print tolower($1)}')"
+          else
+            echo "::error::Neither sha256sum nor shasum is available to verify binary integrity" >&2
+            exit 2
+          fi
+
+          if [[ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]]; then
+            echo "::error::SHA-256 checksum mismatch for ${ARCHIVE}: expected ${EXPECTED_HASH}, got ${ACTUAL_HASH}" >&2
+            exit 2
+          fi
+
+          tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR" agvet
+          chmod 0755 "$TMP_DIR/agvet"
+        fi
+
+        ARGS=("scan")
+        if [[ "$INPUT_STRICT" == "true" ]]; then
+          ARGS+=("--strict")
+        fi
+        ARGS+=("$INPUT_PATH")
+
+        set +e
+        "$TMP_DIR/agvet" "${ARGS[@]}"
+        SCAN_EXIT=$?
+        set -e
+
+        if [[ "$SCAN_EXIT" -eq 2 ]]; then
+          exit 2
+        fi
+
+        if [[ -n "$INPUT_SARIF_FILE" ]]; then
+          SARIF_DIR="$(dirname "$INPUT_SARIF_FILE")"
+          if [[ "$SARIF_DIR" != "." ]]; then
+            mkdir -p "$SARIF_DIR"
+          fi
+          set +e
+          "$TMP_DIR/agvet" "${ARGS[@]}" --sarif > "$INPUT_SARIF_FILE"
+          SARIF_EXIT=$?
+          set -e
+          if [[ "$SARIF_EXIT" -eq 2 || ! -s "$INPUT_SARIF_FILE" ]]; then
+            echo "::error::Failed to generate SARIF output at ${INPUT_SARIF_FILE}" >&2
+            exit 2
+          fi
+          echo "sarif-file=${INPUT_SARIF_FILE}" >> "$GITHUB_OUTPUT"
+        fi
+
+        echo "exit-code=${SCAN_EXIT}" >> "$GITHUB_OUTPUT"
+
+        if [[ "$SCAN_EXIT" -ne 0 && "$INPUT_FAIL_ON_FINDINGS" == "true" ]]; then
+          exit "$SCAN_EXIT"
+        fi
+        exit 0
