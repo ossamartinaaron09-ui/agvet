@@ -6,16 +6,17 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   test-and-lint:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
 
@@ -26,7 +27,7 @@ jobs:
         run: go vet ./...
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v10
+        uses: golangci/golangci-lint-action@cc093231b8ee9ab1ca0dcfd8cd421bed99bc4d2d # v10
         with:
           version: latest
 
@@ -42,10 +43,12 @@ jobs:
 
   action-dogfood:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
 
@@ -66,8 +69,11 @@ jobs:
           fail-on-findings: "false"
 
       - name: Verify vulnerable fixture exit code and SARIF schema
+        env:
+          VULN_EXIT_CODE: ${{ steps.vuln_scan.outputs.exit-code }}
         run: |
-          test "${{ steps.vuln_scan.outputs.exit-code }}" = "1"
+          set -euo pipefail
+          test "$VULN_EXIT_CODE" = "1"
           jq -e '.version == "2.1.0" and (.runs[0].results | length) == 25' agvet-test.sarif >/dev/null
 
       - name: Test release download and SHA-256 verification path
@@ -75,4 +81,4 @@ jobs:
         with:
           path: .
           strict: "true"
-          version: v0.1.1
+          version: v0.2.0

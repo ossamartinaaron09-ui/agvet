@@ -1,0 +1,15 @@
+- id: agvet-scan
+  name: agvet scan
+  description: Audit AI agent configs, skills, and MCP manifests for security and supply-chain risks.
+  entry: agvet scan .
+  language: golang
+  pass_filenames: false
+  always_run: true
+
+- id: agvet-verify
+  name: agvet verify
+  description: Verify repository agent files and MCP permissions against agents.lock.
+  entry: agvet verify .
+  language: golang
+  pass_filenames: false
+  always_run: true
