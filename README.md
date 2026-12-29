@@ -28,7 +28,7 @@ Scanned 5 files: 12 critical, 12 high, 1 medium, 0 low (25 total)
 Install with Go:
 
 ```sh
-go install github.com/ossamartinaaron09-ui/agvet/cmd/agvet@v0.1.0
+go install github.com/ossamartinaaron09-ui/agvet/cmd/agvet@latest
 ```
 
 Or download a static binary from [GitHub Releases](https://github.com/ossamartinaaron09-ui/agvet/releases).
