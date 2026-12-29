@@ -123,25 +123,17 @@ func classifyKind(relPath string) string {
 		return "skill"
 	case "agents.md", "claude.md", ".cursorrules":
 		return "instruction"
-	case ".mcp.json", "mcp.json":
-		return "mcp_config"
 	}
-	if strings.HasPrefix(base, "mcp") && strings.HasSuffix(base, ".json") {
-		return "mcp_config"
-	}
-	if strings.HasSuffix(p, "/.vscode/mcp.json") || p == ".vscode/mcp.json" {
+	if walk.IsMCPConfigPath(p) {
 		return "mcp_config"
 	}
 	if strings.Contains("/"+p, "/.cursor/rules/") {
 		return "instruction"
 	}
-	if strings.Contains("/"+p, "/.cursor/") {
-		return "agent_config"
-	}
 	if strings.Contains("/"+p, "/.claude/") && strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json") {
 		return "agent_config"
 	}
-	if strings.Contains("/"+p, "/.codex/") {
+	if walk.IsAgentDirConfigFile(p) {
 		return "agent_config"
 	}
 	return ""

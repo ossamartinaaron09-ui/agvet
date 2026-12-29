@@ -49,6 +49,42 @@ func IsLocalStateFile(relPath string) bool {
 	return false
 }
 
+// IsMCPConfigPath reports whether relPath matches a known MCP server configuration file.
+func IsMCPConfigPath(relPath string) bool {
+	p := strings.ToLower(filepath.ToSlash(relPath))
+	base := path.Base(p)
+	switch base {
+	case ".mcp.json", "mcp.json",
+		"mcp_config.json", "mcp-config.json",
+		"mcp_servers.json", "mcp-servers.json",
+		"mcp-catalog.json", "mcp_catalog.json":
+		return true
+	}
+	if (strings.HasPrefix(base, "mcp.") || strings.HasPrefix(base, ".mcp.")) && strings.HasSuffix(base, ".json") {
+		return true
+	}
+	return p == ".vscode/mcp.json" || strings.HasSuffix(p, "/.vscode/mcp.json")
+}
+
+// IsAgentDirConfigFile reports whether relPath is a config/state/history file
+// inside .codex/ or .cursor/ (excluding .cursor/rules/ and helper code scripts).
+func IsAgentDirConfigFile(relPath string) bool {
+	p := strings.ToLower(filepath.ToSlash(relPath))
+	inCodex := strings.Contains("/"+p, "/.codex/")
+	inCursor := strings.Contains("/"+p, "/.cursor/") && !strings.Contains("/"+p, "/.cursor/rules/")
+	if !inCodex && !inCursor {
+		return false
+	}
+	base := path.Base(p)
+	ext := path.Ext(base)
+	switch ext {
+	case "", ".toml", ".json", ".jsonc", ".yaml", ".yml", ".jsonl", ".vscdb", ".db", ".sqlite", ".conf", ".cfg", ".ini", ".md":
+		return true
+	default:
+		return false
+	}
+}
+
 // IsRelevantFile reports whether relPath matches any scanner or lockfile target.
 func IsRelevantFile(relPath string) bool {
 	p := filepath.ToSlash(relPath)
@@ -58,24 +94,20 @@ func IsRelevantFile(relPath string) bool {
 
 	switch lowerBase {
 	case "skill.md", "agents.md", "claude.md", ".cursorrules",
-		".aider.chat.history.md", ".aider.conf.yml",
-		".mcp.json", "mcp.json":
+		".aider.chat.history.md", ".aider.conf.yml":
 		return true
 	}
 
-	if strings.HasPrefix(lowerBase, "mcp") && strings.HasSuffix(lowerBase, ".json") {
-		return true
-	}
-	if strings.HasSuffix(lower, "/.vscode/mcp.json") || lower == ".vscode/mcp.json" {
+	if IsMCPConfigPath(p) {
 		return true
 	}
 	if strings.Contains("/"+lower, "/.claude/") && strings.HasPrefix(lowerBase, "settings") && strings.HasSuffix(lowerBase, ".json") {
 		return true
 	}
-	if strings.Contains("/"+lower, "/.codex/") {
+	if strings.Contains("/"+lower, "/.cursor/rules/") {
 		return true
 	}
-	if strings.Contains("/"+lower, "/.cursor/") {
+	if IsAgentDirConfigFile(p) {
 		return true
 	}
 	return false

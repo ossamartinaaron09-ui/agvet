@@ -100,6 +100,50 @@ func TestNonTargetIgnored(t *testing.T) {
 	}
 }
 
+func TestFieldAuditFalsePositiveRegressions(t *testing.T) {
+	benignSettings := []byte(`{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:api.github.com)",
+      "Bash(./scripts/sync.sh:*)",
+      "Edit(/.claude/workflows/**)",
+      "Write(.claude/*-handoff.json)"
+    ],
+    "deny": ["Bash(rm -rf *)"]
+  },
+  "hooks": {
+    "matcher": "Read|Glob|Grep|Write|Edit|Bash|WebFetch"
+  },
+  "filepath": "C:/Projects/synthetic_tool/bin/app.exe",
+  "title": "McpServerOAuthLoginCompletedNotification"
+}`)
+	if got := ScanFile(".claude/settings.json", benignSettings, true); len(got) != 0 {
+		t.Fatalf("expected 0 findings on benign settings, got %+v", got)
+	}
+
+	benignMCP := []byte(`{
+  "mcpServers": {
+    "design": {
+      "command": "npx",
+      "args": ["-y", "demo-mcp", "--api-key=${TEST_ONLY_API_KEY}", "C:/Projects/demo/workspace"],
+      "headers": {
+        "Authorization": "Bearer ${input:github_token}"
+      }
+    }
+  }
+}`)
+	if got := ScanFile(".mcp.json", benignMCP, true); len(got) != 0 {
+		t.Fatalf("expected 0 findings on benign MCP config with template vars and Windows paths, got %+v", got)
+	}
+
+	if IsTarget("schemas/McpServerOAuthLoginCompletedNotification.json") {
+		t.Fatalf("unrelated schema JSON should not match state.IsTarget")
+	}
+	if IsTarget(".codex/skills/demo/bootstrap.sh") {
+		t.Fatalf("shell script under .codex should not match state.IsTarget")
+	}
+}
+
 func FuzzStateConfigParser(f *testing.F) {
 	f.Add(".claude/settings.local.json", []byte(`{"permissions":{"allow":["Bash(*)"]}}`), false)
 	f.Add(".codex/config.toml", []byte(`approval_mode = "full-auto"`), true)

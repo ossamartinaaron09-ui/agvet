@@ -114,3 +114,24 @@ func TestDiscoverSingleFileAndMissingIgnore(t *testing.T) {
 		t.Fatalf("expected error for missing explicit ignore file")
 	}
 }
+
+func TestFieldAuditTargetFiltering(t *testing.T) {
+	if IsMCPConfigPath("schemas/McpServerOAuthLoginCompletedNotification.json") {
+		t.Errorf("schema file should not be classified as MCP config")
+	}
+	if !IsMCPConfigPath("configs/mcp.prod.json") {
+		t.Errorf("configs/mcp.prod.json should be classified as MCP config")
+	}
+	if !IsMCPConfigPath(".vscode/mcp.json") {
+		t.Errorf(".vscode/mcp.json should be classified as MCP config")
+	}
+	if IsAgentDirConfigFile(".codex/skills/demo/bootstrap.sh") {
+		t.Errorf("shell script under .codex should not be classified as agent config")
+	}
+	if !IsAgentDirConfigFile(".codex/config.toml") {
+		t.Errorf(".codex/config.toml should be classified as agent config")
+	}
+	if IsRelevantFile(".codex/skills/demo/bootstrap.sh") {
+		t.Errorf(".codex/skills/demo/bootstrap.sh should not be relevant")
+	}
+}

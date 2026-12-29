@@ -64,3 +64,45 @@ func TestIntegrityCleanConfigs(t *testing.T) {
 		t.Fatalf("expected 0 findings on env var reference, got %+v", got)
 	}
 }
+
+func TestFieldAuditFalsePositiveRegressions(t *testing.T) {
+	mcp := []byte(`{
+  "mcpServers": {
+    "local-py": {
+      "command": "python",
+      "env": {
+        "PYTHONPATH": "D:\\Projects\\synthetic_pkg",
+        "WORKSPACE_PATH": "/srv/synthetic/app"
+      },
+      "headers": {
+        "Authorization": "Bearer ${input:github_mcp_pat}"
+      }
+    }
+  }
+}`)
+	if got := ScanFile(".mcp.json", mcp); len(got) != 0 {
+		t.Fatalf("expected 0 findings for PYTHONPATH and Bearer ${input:...}, got %+v", got)
+	}
+
+	exampleSettings := []byte(`{"permissions": {"allow": ["Read"]}}`)
+	if got := ScanFile(".claude/settings.example.json", exampleSettings); len(got) != 0 {
+		t.Fatalf("expected 0 findings for settings.example.json without deny, got %+v", got)
+	}
+
+	emptyPerms := []byte(`{"permissions": {}}`)
+	if got := ScanFile(".claude/settings.json", emptyPerms); len(got) != 0 {
+		t.Fatalf("expected 0 findings for empty permissions object, got %+v", got)
+	}
+
+	// Explicit empty deny list must still trigger AGV-INT-001.
+	strippedDeny := []byte(`{"permissions": {"allow": ["Read"], "deny": []}}`)
+	if got := ScanFile(".claude/settings.json", strippedDeny); len(got) == 0 {
+		t.Fatalf("expected AGV-INT-001 for explicit empty deny list")
+	}
+
+	// Real GITHUB_PAT literal must still trigger AGV-INT-003.
+	realPAT := []byte(`{"mcpServers": {"gh": {"command": "node", "env": {"GITHUB_PAT": "TEST_ONLY_hardcoded_pat_value"}}}}`)
+	if got := ScanFile(".mcp.json", realPAT); len(got) == 0 {
+		t.Fatalf("expected AGV-INT-003 for hardcoded GITHUB_PAT")
+	}
+}

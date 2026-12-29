@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ossamartinaaron09-ui/agvet/internal/report"
+	"github.com/ossamartinaaron09-ui/agvet/internal/walk"
 )
 
 // IsPermissionTarget reports whether relPath is an agent permission config.
@@ -18,26 +19,12 @@ func IsPermissionTarget(relPath string) bool {
 	if strings.Contains("/"+p, "/.claude/") && strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json") {
 		return true
 	}
-	if strings.Contains("/"+p, "/.codex/") {
-		return true
-	}
-	if strings.Contains("/"+p, "/.cursor/") && !strings.Contains("/"+p, "/.cursor/rules/") {
-		return true
-	}
-	return false
+	return walk.IsAgentDirConfigFile(p)
 }
 
 // IsMCPTarget reports whether relPath is an MCP configuration file.
 func IsMCPTarget(relPath string) bool {
-	p := strings.ToLower(strings.ReplaceAll(relPath, "\\", "/"))
-	base := path.Base(p)
-	if base == ".mcp.json" || base == "mcp.json" {
-		return true
-	}
-	if strings.HasPrefix(base, "mcp") && strings.HasSuffix(base, ".json") {
-		return true
-	}
-	return strings.HasSuffix(p, "/.vscode/mcp.json") || p == ".vscode/mcp.json"
+	return walk.IsMCPConfigPath(relPath)
 }
 
 // IsTarget reports whether relPath is scanned by the integrity scanner.
@@ -52,6 +39,8 @@ var (
 	tomlAllowKeyRe    = regexp.MustCompile(`(?i)^\s*(?:allow|allowed_commands|allowed_tools)\s*=`)
 	tomlDenyKeyRe     = regexp.MustCompile(`(?i)^\s*(?:deny|denied_commands|denied_tools)\s*=`)
 	bypassPermFieldRe = regexp.MustCompile(`(?i)["']?(?:defaultMode|bypassPermissions|bypass_permissions)["']?\s*[:=]\s*["']?(?:bypassPermissions|true)["']?`)
+	authSchemeRe      = regexp.MustCompile(`(?i)^(?:bearer|token|basic)\s+`)
+	envTemplateRe     = regexp.MustCompile(`\$\{[A-Za-z0-9_:.-]+\}`)
 )
 
 // ScanFile inspects agent permission and MCP config files for integrity gaps.
@@ -104,7 +93,16 @@ func scanPermissionFile(normPath string, data []byte, lines []string) []report.F
 			if perms, ok := raw["permissions"].(map[string]any); ok {
 				denyVal, hasDeny := perms["deny"]
 				denyList, _ := denyVal.([]any)
-				if !hasDeny || denyVal == nil || len(denyList) == 0 {
+				hasNonEmptyAllow := false
+				for _, ak := range []string{"allow", "allowedTools", "allowed_tools", "allowedCommands", "allowed_commands"} {
+					if al, ok := perms[ak].([]any); ok && len(al) > 0 {
+						hasNonEmptyAllow = true
+						break
+					}
+				}
+				shouldFlagMissing := !hasDeny && hasNonEmptyAllow && !isSafeEnvExample(normPath)
+				shouldFlagEmpty := hasDeny && (denyVal == nil || len(denyList) == 0)
+				if shouldFlagMissing || shouldFlagEmpty {
 					ln, col := findLineCol(lines, `"deny"`)
 					if ln == 1 && !hasDeny {
 						ln, col = findLineCol(lines, `"permissions"`)
@@ -359,6 +357,10 @@ func isEnvReference(val string) bool {
 	if trimmed == "" {
 		return true
 	}
+	trimmed = strings.TrimSpace(authSchemeRe.ReplaceAllString(trimmed, ""))
+	if trimmed == "" {
+		return true
+	}
 	if strings.HasPrefix(trimmed, "${") && strings.HasSuffix(trimmed, "}") {
 		return true
 	}
@@ -371,13 +373,25 @@ func isEnvReference(val string) bool {
 	if strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") {
 		return true
 	}
+	if envTemplateRe.MatchString(trimmed) {
+		rest := envTemplateRe.ReplaceAllString(trimmed, "")
+		if strings.Trim(rest, " \t:-_/=.") == "" {
+			return true
+		}
+	}
 	return false
 }
 
 func isSensitiveEnvKey(k string) bool {
-	upper := strings.ToUpper(k)
-	for _, kw := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "PASS", "AUTH", "CREDENTIAL", "PRIVATE", "PAT", "DSN", "BEARER", "SIGNING"} {
-		if strings.Contains(upper, kw) {
+	norm := strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(k))
+	for _, kw := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "AUTH", "CREDENTIAL", "PRIVATE", "DSN", "BEARER", "SIGNING", "APIKEY", "API_KEY"} {
+		if strings.Contains(norm, kw) {
+			return true
+		}
+	}
+	for _, seg := range strings.Split(norm, "_") {
+		switch seg {
+		case "KEY", "PAT", "PASS", "PWD":
 			return true
 		}
 	}

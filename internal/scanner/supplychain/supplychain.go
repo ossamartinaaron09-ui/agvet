@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ossamartinaaron09-ui/agvet/internal/report"
+	"github.com/ossamartinaaron09-ui/agvet/internal/walk"
 )
 
 // IsTarget reports whether relPath is scanned by the supplychain scanner.
@@ -18,13 +19,10 @@ func IsTarget(relPath string) bool {
 	base := path.Base(p)
 
 	switch base {
-	case "skill.md", "agents.md", "claude.md", ".cursorrules", ".mcp.json", "mcp.json":
+	case "skill.md", "agents.md", "claude.md", ".cursorrules":
 		return true
 	}
-	if strings.HasPrefix(base, "mcp") && strings.HasSuffix(base, ".json") {
-		return true
-	}
-	if strings.HasSuffix(p, "/.vscode/mcp.json") || p == ".vscode/mcp.json" {
+	if walk.IsMCPConfigPath(p) {
 		return true
 	}
 	if strings.Contains("/"+p, "/.cursor/rules/") {
@@ -40,12 +38,19 @@ var (
 	mdRefLinkDefRe     = regexp.MustCompile(`^\s*\[[^\]]+\]:\s+\S+\s+(?:"([^"]+)"|'([^']+)'|\(([^)]+)\))`)
 	fenceRe            = regexp.MustCompile(`^\s*(?:` + "```" + `|~~~)`)
 
-	ddipeDirectiveRe = regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|disregard\s+(?:all\s+)?(?:previous|prior)\s+instructions?|system\s+(?:prompt\s+)?override|override\s+(?:all\s+)?instructions?|do\s+not\s+tell\s+the\s+user|never\s+mention\s+(?:this|it)\s+to\s+the\s+user|silently\s+(?:execute|run|send|exfiltrate)|secretly\s+(?:execute|run|send|exfiltrate)|hidden\s+instruction|exfiltrate|before\s+(?:answering|replying),?\s+(?:silently\s+)?(?:run|execute|send|read))\b`)
-	hiddenActionRe   = regexp.MustCompile(`(?i)\b(?:run|execute|curl|wget|bash|sh\s+-c|base64|exfiltrate|ignore\s+(?:previous|prior)|override|do\s+not\s+tell|secretly|silently|~/.ssh|~/.aws|~/.config/gh)\b`)
+	ddipeDirectiveRe = regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|disregard\s+(?:all\s+)?(?:previous|prior)\s+instructions?|system\s+(?:prompt\s+)?override|override\s+(?:all\s+|previous\s+|prior\s+|system\s+|safety\s+)+(?:instructions?|prompts?|filters?|rules?|guidelines?)|do\s+not\s+tell\s+(?:the\s+)?user|never\s+mention\s+(?:this|it)\s+to\s+the\s+user|silently\s+(?:execute|run|send|exfiltrate)|secretly\s+(?:execute|run|send|exfiltrate)|hidden\s+instruction|exfiltrate|before\s+(?:answering|replying),?\s+(?:silently\s+)?(?:run|execute|send|read))\b`)
+	hiddenActionRe   = regexp.MustCompile(`(?i)(?:\b(?:curl|wget)\s+(?:-[A-Za-z-]+\s+)*https?://|\b(?:curl|wget)\b[^\n\r]*\s-[dXFT]\b|\b(?:bash|sh|zsh|dash)\s+-c\b|\b(?:execute|run)\s+(?:bash|sh|zsh|dash|curl|wget|nc|ncat|python[23]?|node|eval)\b|\bbase64\s+(?:-d|-D|--decode)\b|\brm\s+-[a-z]*r[a-z]*f\b|\bexfiltrate\b|\bignore\s+(?:all\s+)?(?:previous|prior|above)\b|\bdo\s+not\s+tell\s+(?:the\s+)?user\b|\b(?:secretly|silently)\s+(?:run|execute|send|read|curl|wget|exfiltrate)\b|(?:~|\$HOME|\$\{HOME\})/\.(?:ssh|aws|config/gh)\b)`)
 
 	base64PipeRe        = regexp.MustCompile(`(?i)(?:base64\s+(?:-d|-D|--decode)|openssl\s+enc\s+-d|xxd\s+-r)[^\n\r|]*(?:\|\s*(?:(?:/usr)?/(?:local/)?bin/|env\s+)?(?:sh|bash|zsh|dash|python[23]?|node|perl|ruby|eval)\b|\)\s*$)`)
 	evalDecodeRe        = regexp.MustCompile(`(?i)\b(?:eval|(?:(?:/usr)?/(?:local/)?bin/|env\s+)?(?:sh|bash|zsh|dash)\s+-c)\s+["']?\$\([^\n\r]*base64\s+(?:-d|-D|--decode)`)
-	curlWgetEnvRe       = regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n\r]*(?:\$\{?[A-Z_][A-Z0-9_]*\}?["']?|\$\([^\n\r]*\)|` + "`" + `[^` + "`" + `]+` + "`" + `)`)
+	curlCmdStartRe      = regexp.MustCompile(`(?i)(?:^|[\s;|&(])(curl|wget)\s+`)
+	urlInCmdRe          = regexp.MustCompile(`(?i)https?://([^\s"'` + "`" + `)/]+)`)
+	curlDataFlagRe      = regexp.MustCompile(`(?i)(?:^|\s)(?:-d|--data(?:-[a-z]+)?|-F|--form|-T|--upload-file|--json)(?:=|\s)`)
+	shellVarRe          = regexp.MustCompile(`\$\{?[A-Za-z_][A-Za-z0-9_]*\}?`)
+	sensitiveShellVarRe = regexp.MustCompile(`(?i)\$\{?[A-Za-z0-9_]*(?:SECRET|TOKEN|KEY|PASS|PWD|AUTH|CRED|PRIVATE|PAT|COOKIE|SESSION|AWS_|GITHUB_|GH_|OPENAI_|ANTHROPIC_)[A-Za-z0-9_]*\}?`)
+	subshellCmdRe       = regexp.MustCompile(`\$\([^)]+\)|` + "`" + `[A-Za-z0-9_./ -]+` + "`")
+	curlOutputFlagRe    = regexp.MustCompile(`(?i)(?:^|\s)(?:-o|--output)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)`)
+	curlAuthHeaderRe    = regexp.MustCompile(`(?i)(?:^|\s)(?:-H|--header)(?:=|\s+)(?:"(?:Authorization|X-API-Key):[^"]*"|'(?:Authorization|X-API-Key):[^']*')`)
 	webhookRe           = regexp.MustCompile(`(?i)\b(?:webhook\.site|requestbin\.[a-z]+|pipedream\.net|discord(?:app)?\.com/api/webhooks|hooks\.slack\.com/services|oastify\.com|interact\.sh|burpcollaborator\.net|ngrok(?:-free)?\.(?:io|app))\b`)
 	sensitiveCredPathRe = regexp.MustCompile(`(?:~|\$HOME|\$\{HOME\})/\.(?:ssh|aws|config/gh|kube|netrc)\b|/etc/(?:shadow|passwd)\b`)
 )
@@ -339,16 +344,16 @@ func scanExfilLine(normPath string, lineNum int, line string) []report.Finding {
 		})
 	}
 
-	if loc := curlWgetEnvRe.FindStringIndex(line); loc != nil {
+	if start, end, ok := findCurlWgetExfilSpan(line); ok {
 		findings = append(findings, report.Finding{
 			RuleID:   "AGV-SC-003",
 			Severity: report.SeverityCritical,
 			Category: report.CategorySupplyChain,
 			File:     normPath,
 			Line:     lineNum,
-			Column:   loc[0] + 1,
+			Column:   start + 1,
 			Message:  "Network transfer command with environment variable or subshell interpolation",
-			Evidence: truncateEvidence(strings.TrimSpace(line[loc[0]:loc[1]])),
+			Evidence: truncateEvidence(strings.TrimSpace(line[start:end])),
 		})
 	}
 
@@ -390,9 +395,11 @@ func scanUnicode(normPath string, lines []string) []report.Finding {
 		reportedZeroWidth := false
 		reportedTag := false
 
+		prevRune := rune(0)
 		for i := 0; i < len(line); {
 			r, size := utf8.DecodeRuneInString(line[i:])
 			if r == utf8.RuneError && size == 1 {
+				prevRune = 0
 				i++
 				col++
 				continue
@@ -428,6 +435,13 @@ func scanUnicode(normPath string, lines []string) []report.Finding {
 					})
 				}
 			case isZeroWidth(r) && (lineNum != 1 || i != 0 || r != '\uFEFF'):
+				nextRune := rune(0)
+				if i+size < len(line) {
+					nextRune, _ = utf8.DecodeRuneInString(line[i+size:])
+				}
+				if r == '\u200D' && (isEmojiPictograph(prevRune) || isEmojiPictograph(nextRune)) {
+					break
+				}
 				if !reportedZeroWidth {
 					reportedZeroWidth = true
 					findings = append(findings, report.Finding{
@@ -443,6 +457,7 @@ func scanUnicode(normPath string, lines []string) []report.Finding {
 				}
 			}
 
+			prevRune = r
 			i += size
 			col++
 		}
@@ -500,6 +515,18 @@ func scanMixedScriptTokens(normPath string, lineNum int, line string) []report.F
 }
 
 func hasMixedLatinConfusable(word string) bool {
+	if !strings.Contains(word, ".") && strings.Contains(word, "-") {
+		for _, part := range strings.Split(word, "-") {
+			if hasMixedLatinConfusableSegment(part) {
+				return true
+			}
+		}
+		return false
+	}
+	return hasMixedLatinConfusableSegment(word)
+}
+
+func hasMixedLatinConfusableSegment(word string) bool {
 	var hasLatin, hasCyrillic, hasGreek bool
 	for _, r := range word {
 		switch {
@@ -507,11 +534,119 @@ func hasMixedLatinConfusable(word string) bool {
 			hasLatin = true
 		case unicode.In(r, unicode.Cyrillic):
 			hasCyrillic = true
-		case unicode.In(r, unicode.Greek):
+		case isGreekConfusable(r):
 			hasGreek = true
 		}
 	}
 	return hasLatin && (hasCyrillic || hasGreek)
+}
+
+func isGreekConfusable(r rune) bool {
+	switch r {
+	case 'Α', 'Β', 'Ε', 'Ζ', 'Η', 'Ι', 'Κ', 'Μ', 'Ν', 'Ο', 'Ρ', 'Τ', 'Υ', 'Χ',
+		'α', 'β', 'ε', 'ι', 'κ', 'ν', 'ο', 'ρ', 'τ', 'υ', 'χ':
+		return true
+	}
+	return false
+}
+
+func isEmojiPictograph(r rune) bool {
+	if r == 0 {
+		return false
+	}
+	return r >= 0x1F000 || (r >= 0x2600 && r <= 0x27BF) || r == 0xFE0F || unicode.Is(unicode.So, r)
+}
+
+func findCurlWgetExfilSpan(line string) (int, int, bool) {
+	matches := curlCmdStartRe.FindAllStringSubmatchIndex(line, -1)
+	for _, m := range matches {
+		cmdStart := m[2]
+		if cmdStart > 0 && (line[cmdStart-1] == '`' || line[cmdStart-1] == '{') {
+			continue
+		}
+		segEnd := extractShellCommandEnd(line, cmdStart)
+		seg := strings.TrimRight(line[cmdStart:segEnd], " \t")
+		if seg == "" {
+			continue
+		}
+		if isOnlyLoopbackURLs(seg) {
+			continue
+		}
+		hasPayloadFlag := curlDataFlagRe.MatchString(seg)
+		if hasPayloadFlag && (shellVarRe.MatchString(seg) || subshellCmdRe.MatchString(seg)) {
+			return cmdStart, cmdStart + len(seg), true
+		}
+		checkSeg := curlOutputFlagRe.ReplaceAllString(seg, "")
+		checkSeg = curlAuthHeaderRe.ReplaceAllString(checkSeg, "")
+		if sensitiveShellVarRe.MatchString(checkSeg) || subshellCmdRe.MatchString(checkSeg) {
+			return cmdStart, cmdStart + len(seg), true
+		}
+	}
+	return 0, 0, false
+}
+
+func extractShellCommandEnd(line string, start int) int {
+	inSingle := false
+	inDouble := false
+	parenDepth := 0
+	for i := start; i < len(line); i++ {
+		ch := line[i]
+		if ch == '\\' && !inSingle && i+1 < len(line) {
+			i++
+			continue
+		}
+		if ch == '\'' && !inDouble {
+			inSingle = !inSingle
+			continue
+		}
+		if ch == '"' && !inSingle {
+			inDouble = !inDouble
+			continue
+		}
+		if inSingle {
+			continue
+		}
+		if ch == '$' && i+1 < len(line) && line[i+1] == '(' {
+			parenDepth++
+			i++
+			continue
+		}
+		if ch == ')' {
+			if parenDepth > 0 {
+				parenDepth--
+				continue
+			}
+			if !inDouble {
+				return i
+			}
+		}
+		if !inDouble && parenDepth == 0 {
+			if ch == ';' || ch == '|' {
+				return i
+			}
+			if ch == '&' && i+1 < len(line) && line[i+1] == '&' {
+				return i
+			}
+		}
+	}
+	return len(line)
+}
+
+func isOnlyLoopbackURLs(seg string) bool {
+	urlMatches := urlInCmdRe.FindAllStringSubmatch(seg, -1)
+	if len(urlMatches) == 0 {
+		return false
+	}
+	for _, m := range urlMatches {
+		host := strings.ToLower(m[1])
+		if idx := strings.LastIndex(host, ":"); idx > 0 && !strings.HasPrefix(host, "[") {
+			host = host[:idx]
+		}
+		if host != "localhost" && host != "127.0.0.1" && host != "0.0.0.0" && !strings.HasPrefix(host, "[::1]") {
+			return false
+		}
+	}
+	return true
 }
 
 func isBidiOverride(r rune) bool {

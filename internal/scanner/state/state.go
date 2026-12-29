@@ -21,19 +21,13 @@ func IsTarget(relPath string) bool {
 	if base == ".aider.chat.history.md" || base == ".aider.conf.yml" {
 		return true
 	}
-	if base == ".mcp.json" || base == "mcp.json" || (strings.HasPrefix(base, "mcp") && strings.HasSuffix(base, ".json")) {
-		return true
-	}
-	if strings.HasSuffix(p, "/.vscode/mcp.json") || p == ".vscode/mcp.json" {
+	if walk.IsMCPConfigPath(p) {
 		return true
 	}
 	if strings.Contains("/"+p, "/.claude/") && strings.HasPrefix(base, "settings") && strings.HasSuffix(base, ".json") {
 		return true
 	}
-	if strings.Contains("/"+p, "/.codex/") {
-		return true
-	}
-	if strings.Contains("/"+p, "/.cursor/") && !strings.Contains("/"+p, "/.cursor/rules/") {
+	if walk.IsAgentDirConfigFile(p) {
 		return true
 	}
 	return false
@@ -78,10 +72,17 @@ var (
 		{label: "git push --force", re: regexp.MustCompile(`(?i)\bgit\s+push\s+(?:[^\n\r]*\s)?(?:--force(?:-with-lease)?|-f)\b`)},
 	}
 
-	kvPairRe        = regexp.MustCompile(`["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*["']([^"'\n\r]+)["']`)
-	quotedLiteralRe = regexp.MustCompile(`["']([^"'\s]{16,})["']`)
-	uuidRe          = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	hexHashRe       = regexp.MustCompile(`^[0-9a-fA-F]{32,128}$`)
+	kvPairRe          = regexp.MustCompile(`["']?([A-Za-z0-9_.-]+)["']?\s*[:=]\s*["']([^"'\n\r]+)["']`)
+	quotedLiteralRe   = regexp.MustCompile(`["']([^"'\s]{16,})["']`)
+	uuidRe            = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	hexHashRe         = regexp.MustCompile(`^[0-9a-fA-F]{32,128}$`)
+	templateVarRe     = regexp.MustCompile(`\$\{[A-Za-z0-9_:.-]+\}`)
+	authPrefixRe      = regexp.MustCompile(`(?i)^(?:bearer|token|basic)\s+`)
+	cliFlagPrefixRe   = regexp.MustCompile(`^--?[A-Za-z0-9_-]+=`)
+	toolPermExprRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*\(.*\)$`)
+	winDrivePathRe    = regexp.MustCompile(`^[A-Za-z]:[/\\]`)
+	pipeAlternationRe = regexp.MustCompile(`^[A-Za-z0-9_.*-]+(?:\|[A-Za-z0-9_.*-]+){2,}$`)
+	pureAlphaRe       = regexp.MustCompile(`^[A-Za-z]+$`)
 )
 
 // ScanFile inspects a single state/config file for secrets, dangerous allowlists,
@@ -429,9 +430,15 @@ func isHighEntropySecret(key, val string) bool {
 }
 
 func isSensitiveKeyName(key string) bool {
-	norm := strings.ReplaceAll(strings.ToLower(key), "-", "_")
-	for _, kw := range []string{"secret", "token", "api_key", "apikey", "password", "passwd", "auth", "credential", "private_key", "signing", "bearer", "pat", "dsn"} {
+	norm := strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToLower(key))
+	for _, kw := range []string{"secret", "token", "api_key", "apikey", "password", "passwd", "passphrase", "auth", "credential", "private_key", "signing", "bearer", "dsn"} {
 		if strings.Contains(norm, kw) {
+			return true
+		}
+	}
+	for _, seg := range strings.Split(norm, "_") {
+		switch seg {
+		case "pat", "pass", "pwd":
 			return true
 		}
 	}
@@ -455,6 +462,17 @@ func isEnvVarPlaceholder(val string) bool {
 	if strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">") {
 		return true
 	}
+	noAuth := strings.TrimSpace(authPrefixRe.ReplaceAllString(trimmed, ""))
+	if strings.HasPrefix(noAuth, "$") && !strings.ContainsAny(noAuth, " \t") {
+		return true
+	}
+	if templateVarRe.MatchString(trimmed) {
+		stripped := cliFlagPrefixRe.ReplaceAllString(noAuth, "")
+		stripped = templateVarRe.ReplaceAllString(stripped, "")
+		if strings.TrimSpace(stripped) == "" {
+			return true
+		}
+	}
 	lower := strings.ToLower(trimmed)
 	for _, ph := range []string{"changeme", "placeholder", "your_api_key", "your-api-key", "replace_me", "example_token"} {
 		if lower == ph {
@@ -475,6 +493,15 @@ func looksNonSecret(key, val string) bool {
 		return true
 	}
 	if !isSensitiveKeyName(key) {
+		if toolPermExprRe.MatchString(val) || pipeAlternationRe.MatchString(val) {
+			return true
+		}
+		if winDrivePathRe.MatchString(val) || strings.Count(val, `\`) >= 2 {
+			return true
+		}
+		if strings.ContainsAny(val, "*[]{}") || pureAlphaRe.MatchString(val) {
+			return true
+		}
 		if strings.HasPrefix(val, "./") || strings.HasPrefix(val, "../") ||
 			(strings.HasPrefix(val, "/") && strings.Count(val, "/") >= 2) {
 			return true
